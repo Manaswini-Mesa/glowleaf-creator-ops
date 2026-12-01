@@ -1,14 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { SESSION_COOKIE, verifySession } from './lib/session';
 
-// Protects every page and API route except login, the cron endpoint (own secret)
-// and the Google OAuth callback (state-checked). With no MANAGER_PASSWORD set the
-// app runs open, and Settings shows a warning.
+// Protects every page and API route except login and the cron endpoint (own secret).
+// Sign-in is required whenever Supabase Auth (MANAGER_EMAILS) or MANAGER_PASSWORD is configured.
 export async function proxy(req: NextRequest) {
-  const password = process.env.MANAGER_PASSWORD?.trim();
-  if (!password) return NextResponse.next();
+  const protectedApp = !!(process.env.MANAGER_EMAILS?.trim() || process.env.MANAGER_PASSWORD?.trim());
+  if (!protectedApp) return NextResponse.next();
   const { pathname } = req.nextUrl;
-  if (pathname === '/login' || pathname.startsWith('/api/cron') || pathname.startsWith('/api/auth')) return NextResponse.next();
+  if (pathname === '/login' || pathname.startsWith('/api/cron')) return NextResponse.next();
   const secret = (process.env.SESSION_SECRET || process.env.CRON_SECRET || '').trim();
   if (await verifySession(secret, req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
   if (pathname.startsWith('/api/')) return NextResponse.json({ error: 'Not signed in' }, { status: 401 });

@@ -18,6 +18,7 @@ import { buildWorkbook, demoRoster } from '@/lib/excel/sample';
 import { logEvent } from '@/lib/workflow/core';
 import { createSession, SESSION_COOKIE } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
+import { authMode, isAllowedManager, supabaseSignIn, supabaseSignUp } from '@/lib/auth';
 import type { ManagerDecision } from '@/lib/types';
 
 export type ActionResult = { ok: boolean; message?: string; error?: string };
@@ -189,16 +190,41 @@ export async function retryJobAction(jobId: string): Promise<ActionResult> {
   } catch (e) { return fail(e); }
 }
 
-export async function loginAction(password: string, next: string): Promise<ActionResult> {
-  const expected = env.managerPassword();
-  if (!expected) redirect('/');
-  const rl = await rateLimit('login', 10, 300);
-  if (!rl.ok) return { ok: false, error: 'Too many attempts. Try again in a few minutes.' };
-  if (password !== expected) return { ok: false, error: 'Incorrect password.' };
+async function startSession(subject: string, next: string): Promise<never> {
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, await createSession(env.sessionSecret()), { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 7 * 86400 });
+  jar.set(SESSION_COOKIE, await createSession(env.sessionSecret(), subject), { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 7 * 86400 });
   redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');
 }
+
+export async function loginAction(email: string, password: string, next: string): Promise<ActionResult> {
+  const mode = authMode();
+  if (mode === 'open') redirect('/');
+  const rl = await rateLimit('login', 10, 300);
+  if (!rl.ok) return { ok: false, error: 'Too many attempts. Try again in a few minutes.' };
+  if (mode === 'supabase') {
+    const e = email.trim().toLowerCase();
+    if (!isAllowedManager(e)) return { ok: false, error: 'This email is not on the Glowleaf manager list.' };
+    const r = await supabaseSignIn(e, password);
+    if (!r.ok) return { ok: false, error: r.error };
+    await logEvent(await db(), { type: 'MANAGER_SIGNED_IN', details: { email: e } });
+    return startSession(e, next);
+  }
+  if (password !== env.managerPassword()) return { ok: false, error: 'Incorrect password.' };
+  return startSession('manager', next);
+}
+
+export async function signupAction(email: string, password: string): Promise<ActionResult> {
+  if (authMode() !== 'supabase') return { ok: false, error: 'Account creation is not enabled.' };
+  const rl = await rateLimit('signup', 5, 600);
+  if (!rl.ok) return { ok: false, error: 'Too many attempts. Try again later.' };
+  const e = email.trim().toLowerCase();
+  if (!isAllowedManager(e)) return { ok: false, error: 'Only emails on the Glowleaf manager list can create an account.' };
+  if (password.length < 8) return { ok: false, error: 'Use at least 8 characters.' };
+  const r = await supabaseSignUp(e, password);
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, message: r.session ? 'Account created. You can sign in now.' : 'Account created. Confirm it from the email Supabase just sent, then sign in.' };
+}
+
 
 export async function logoutAction() {
   (await cookies()).delete(SESSION_COOKIE);

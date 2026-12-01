@@ -38,7 +38,8 @@ export function integrationReport(): IntegrationStatus[] {
   const gem = miss('GEMINI_API_KEY');
   const g = miss('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GMAIL_SENDER_EMAIL');
   const sb = miss('NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY');
-  const auth = miss('MANAGER_PASSWORD', 'SESSION_SECRET|CRON_SECRET');
+  const auth = miss('MANAGER_EMAILS|MANAGER_PASSWORD', 'SESSION_SECRET|CRON_SECRET');
+  const supaAuth = !!get('MANAGER_EMAILS') && sb.length === 0;
   const cron = miss('CRON_SECRET');
   return [
     { key: 'database', label: 'Supabase Postgres', ok: db.length === 0, missing: db,
@@ -48,7 +49,8 @@ export function integrationReport(): IntegrationStatus[] {
       note: gem.length ? 'Replies are read by a simple keyword interpreter in simulation. Live mode needs Gemini.' : `Model: ${env.geminiModel()}` },
     { key: 'gmail', label: 'Gmail OAuth client', ok: g.length === 0, missing: g, note: 'OAuth client for sending and reading the outreach mailbox.' },
     { key: 'auth', label: 'Manager sign-in', ok: auth.length === 0, missing: auth,
-      note: auth.length ? 'No MANAGER_PASSWORD set: the app is open to anyone who can reach it.' : 'Password-protected manager session.' },
+      note: auth.length ? 'No MANAGER_EMAILS or MANAGER_PASSWORD set: the app is open to anyone who can reach it.'
+        : supaAuth ? `Supabase Auth: ${get('MANAGER_EMAILS').split(',').length} approved manager email(s).` : 'Single shared MANAGER_PASSWORD (set MANAGER_EMAILS to use Supabase Auth).' },
     { key: 'cron', label: 'Scheduler secret', ok: cron.length === 0, missing: cron, note: 'Protects /api/cron/tick.' },
   ];
 }

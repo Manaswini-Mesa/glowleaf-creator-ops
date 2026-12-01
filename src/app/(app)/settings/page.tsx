@@ -1,4 +1,5 @@
 import { env, integrationReport } from '@/lib/env';
+import { authMode } from '@/lib/auth';
 import { getSettings, effectiveMode } from '@/lib/settings';
 import { gmailConnection } from '@/lib/email/gmail';
 import { Badge, Card, CardTitle, Notice, PageHeader, buttonClass } from '@/components/ui';
@@ -20,7 +21,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Settings" sub="Connections, operating mode and timings. Fee limits come only from the uploaded roster and can't be changed by the AI."
-        right={env.managerPassword() ? <form action={logoutAction}><button className={buttonClass('outline', 'sm')}>Sign out</button></form> : undefined} />
+        right={authMode() !== 'open' ? <form action={logoutAction}><button className={buttonClass('outline', 'sm')}>Sign out</button></form> : undefined} />
       {msg && <div className="mb-6"><Notice tone={msg[1]}>{msg[0]}{q.reason && ` ${q.reason}`}</Notice></div>}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
