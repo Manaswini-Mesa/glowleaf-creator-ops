@@ -1,5 +1,7 @@
 # Glowleaf Creator Operations
 
+Live: https://glowleaf-creator-ops.vercel.app · Pushes to `main` deploy automatically via Vercel.
+
 Upload one roster workbook → every creator gets one personalised email → replies are read by Gemini, fees are negotiated by deterministic rules that can never exceed the approved maximum → anything outside the rules is escalated to the manager → one `Creator outreach summary` email when every invitation is accounted for (or at the two-hour deadline).
 
 ## Stack
@@ -46,6 +48,11 @@ select cron.schedule('glowleaf-tick', '* * * * *', $$
                       headers := jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>'))
 $$);
 ```
+
+## Production setup (done)
+- Supabase Cron job `glowleaf-tick` calls `/api/cron/tick` every minute (URL + secret in Supabase Vault; `node scripts/setup-cron.mjs`).
+- Manager sign-in: Supabase Auth, restricted to `MANAGER_EMAILS`.
+- Google Cloud project `glowleaf-creator-ops`: Gmail API enabled, Internal OAuth consent screen, Web client with the production + localhost callbacks.
 
 ## Gmail setup
 Google Cloud Console → enable **Gmail API** → OAuth client (Web) → add `<APP_BASE_URL>/api/gmail/callback` as an authorised redirect URI → add the sending address as a test user → set `GMAIL_SENDER_EMAIL` → Settings → **Connect Gmail**.
