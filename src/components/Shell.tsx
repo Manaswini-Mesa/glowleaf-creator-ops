@@ -19,7 +19,7 @@ const NAV = [
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
-export function Shell({ children, mode, counts, liveAllowed }: { children: ReactNode; mode: 'simulation' | 'live'; counts: { escalations: number; review: number }; liveAllowed: boolean }) {
+export function Shell({ children, mode, counts, liveAllowed, viewer }: { viewer: { email: string; role: 'manager' | 'demo' } | null; children: ReactNode; mode: 'simulation' | 'live'; counts: { escalations: number; review: number }; liveAllowed: boolean }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
@@ -63,7 +63,9 @@ export function Shell({ children, mode, counts, liveAllowed }: { children: React
         })}
       </nav>
       <div className="mt-auto space-y-3 px-2 pt-6 text-[13px] leading-relaxed text-muted">
-        {mode === 'simulation' ? (
+        {viewer?.role === 'demo' && <p className="rounded-2xl bg-accent px-3 py-2 text-accent-ink"><b>Demo account.</b> Simulation only. Nothing you do here sends real email.</p>}
+        {viewer?.role === 'manager' && viewer.email !== 'local' && <p className="truncate">Signed in as <span className="text-ink">{viewer.email}</span></p>}
+        {mode === 'simulation' || viewer?.role === 'demo' ? (
           <p><span className="font-medium text-ink">Simulation mode.</span> No real emails are sent. Creator replies are simulated and every message lands in a local outbox.</p>
         ) : (
           <p><span className="font-medium text-[color:var(--bad)]">Live mode.</span> New campaigns send real emails through Gmail.</p>

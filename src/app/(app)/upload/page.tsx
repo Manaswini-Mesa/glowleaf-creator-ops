@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Download, FileSpreadsheet } from 'lucide-react';
 import { getBatch } from '@/lib/data/queries';
 import { effectiveMode } from '@/lib/settings';
+import { isDemoViewer } from '@/lib/auth';
 import type { Issue, ValidationReport } from '@/lib/excel/validate';
 import { inr } from '@/lib/format';
 import { Card, CardTitle, Notice, PageHeader, Stat, StatusBadge, buttonClass, Badge } from '@/components/ui';
@@ -11,7 +12,7 @@ import { loadSampleAction } from '../../actions';
 export default async function UploadPage({ searchParams }: { searchParams: Promise<{ batch?: string }> }) {
   const { batch: batchId } = await searchParams;
   const batch = batchId && /^[0-9a-f-]{36}$/i.test(batchId) ? await getBatch(batchId) : null;
-  const mode = await effectiveMode();
+  const mode = (await isDemoViewer()) ? 'simulation' : await effectiveMode();
 
   return (
     <>

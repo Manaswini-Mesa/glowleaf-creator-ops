@@ -2,6 +2,7 @@ import { Shell } from '@/components/Shell';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { effectiveMode } from '@/lib/settings';
+import { currentViewer } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   let mode: 'simulation' | 'live' = 'simulation';
   let counts = { escalations: 0, review: 0 };
   let dbError: string | null = null;
+  const viewer = await currentViewer();
   try {
     const d = await db();
     mode = await effectiveMode();
@@ -20,7 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     dbError = (e as Error).message;
   }
   return (
-    <Shell mode={mode} counts={counts} liveAllowed={env.emailModeAllowsLive() && !env.simulationForced()}>
+    <Shell viewer={viewer} mode={mode} counts={counts} liveAllowed={env.emailModeAllowsLive() && !env.simulationForced()}>
       {dbError ? (
         <div className="rounded-3xl border border-line bg-card p-8">
           <h1 className="text-2xl font-semibold">Database unavailable</h1>

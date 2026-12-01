@@ -18,7 +18,7 @@ import { buildWorkbook, demoRoster } from '@/lib/excel/sample';
 import { logEvent } from '@/lib/workflow/core';
 import { createSession, SESSION_COOKIE } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
-import { authMode, isAllowedManager, supabaseSignIn, supabaseSignUp } from '@/lib/auth';
+import { authMode, demoCredentials, DEMO_PREFIX, isAllowedManager, isDemoViewer, supabaseSignIn, supabaseSignUp } from '@/lib/auth';
 import type { ManagerDecision } from '@/lib/types';
 
 export type ActionResult = { ok: boolean; message?: string; error?: string };
@@ -28,10 +28,18 @@ const fail = (e: unknown): ActionResult => {
   return { ok: false, error: known ? (e instanceof z.ZodError ? e.issues.map((i) => i.message).join('; ') : (e as Error).message) : `Something went wrong: ${(e as Error).message}` };
 };
 const refresh = () => revalidatePath('/', 'layout');
+const DEMO_DENIED: ActionResult = { ok: false, error: 'The demo account is simulation-only and cannot do this. Sign in as the Glowleaf manager.' };
+/** True when a demo viewer is trying to act on a live (real-email) batch. */
+async function demoTouchesLive(sql: string, id: string) {
+  if (!(await isDemoViewer())) return false;
+  const d = await db();
+  const [r] = await d.query<{ mode: string }>(sql, [id]);
+  return r?.mode !== 'simulation';
+}
 
 export async function startOutreachAction(batchId: string, confirmedRecipients: string[]): Promise<ActionResult> {
   try {
-    const r = await startOutreach(batchId, { confirmedRecipients });
+    const r = await startOutreach(batchId, { confirmedRecipients, forceSimulation: await isDemoViewer() });
     const d = await db();
     await d.tx((t) => checkBatchCompletion(t, batchId));
     await runDueJobs({ batchId });
@@ -93,6 +101,7 @@ export async function fastForwardAction(batchId: string, minutes: number): Promi
 
 export async function resolveEscalationAction(escalationId: string, decision: ManagerDecision, fee: number | null, notes: string): Promise<ActionResult> {
   try {
+    if (await demoTouchesLive(`select b.mode from glowleaf.escalations e join glowleaf.invitations i on i.id = e.invitation_id join glowleaf.batches b on b.id = i.batch_id where e.id = $1`, escalationId)) return DEMO_DENIED;
     const r = await resolveEscalation({ escalationId, decision, fee, notes });
     await runDueJobs();
     refresh();
@@ -111,6 +120,7 @@ const CreatorSchema = z.object({
 
 export async function updateCreatorAction(input: Record<string, string>): Promise<ActionResult> {
   try {
+    if (await isDemoViewer()) return DEMO_DENIED;
     const c = CreatorSchema.parse(input);
     const d = await db();
     // Roster edits never touch invitation fee snapshots.
@@ -136,6 +146,7 @@ export async function updateCampaignProductAction(campaignId: string, product: s
 
 export async function saveSettingsAction(input: Record<string, string | boolean>): Promise<ActionResult> {
   try {
+    if (await isDemoViewer()) return DEMO_DENIED;
     await saveSettings({
       reminder_minutes: Number(input.reminder_minutes), deadline_minutes: Number(input.deadline_minutes),
       max_clarifications: Number(input.max_clarifications), max_reminders: Number(input.max_reminders),
@@ -149,6 +160,7 @@ export async function saveSettingsAction(input: Record<string, string | boolean>
 
 export async function setModeAction(mode: 'simulation' | 'live', confirmation: string): Promise<ActionResult> {
   try {
+    if (await isDemoViewer()) return DEMO_DENIED;
     if (mode === 'live') {
       if (!env.emailModeAllowsLive() || env.simulationForced()) return { ok: false, error: 'Live mode is locked. Set EMAIL_MODE=live and SIMULATION_MODE=false in the server environment first.' };
       if (!env.geminiKey()) return { ok: false, error: 'Live mode needs GEMINI_API_KEY.' };
@@ -168,7 +180,7 @@ export async function setModeAction(mode: 'simulation' | 'live', confirmation: s
 }
 
 export async function disconnectGmailAction(): Promise<ActionResult> {
-  try { await disconnectGmail(); await saveSettings({ mode: 'simulation' }); refresh(); return { ok: true, message: 'Gmail disconnected; switched to simulation.' }; } catch (e) { return fail(e); }
+  try { if (await isDemoViewer()) return DEMO_DENIED; await disconnectGmail(); await saveSettings({ mode: 'simulation' }); refresh(); return { ok: true, message: 'Gmail disconnected; switched to simulation.' }; } catch (e) { return fail(e); }
 }
 
 export async function resolveMessageAction(messageId: string): Promise<ActionResult> {
@@ -183,6 +195,7 @@ export async function resolveMessageAction(messageId: string): Promise<ActionRes
 
 export async function retryJobAction(jobId: string): Promise<ActionResult> {
   try {
+    if (await demoTouchesLive(`select coalesce(b.mode, 'live') mode from glowleaf.email_jobs j left join glowleaf.batches b on b.id = j.batch_id where j.id = $1`, jobId)) return DEMO_DENIED;
     const ok = await retryJob(jobId);
     if (ok) await runDueJobs();
     refresh();
@@ -201,6 +214,12 @@ export async function loginAction(email: string, password: string, next: string)
   if (mode === 'open') redirect('/');
   const rl = await rateLimit('login', 10, 300);
   if (!rl.ok) return { ok: false, error: 'Too many attempts. Try again in a few minutes.' };
+  const demo = demoCredentials();
+  if (demo && email.trim().toLowerCase() === demo.email) {
+    if (password !== demo.password) return { ok: false, error: 'Incorrect email or password.' };
+    await logEvent(await db(), { type: 'DEMO_SIGNED_IN', details: {} });
+    return startSession(DEMO_PREFIX + demo.email, next);
+  }
   if (mode === 'supabase') {
     const e = email.trim().toLowerCase();
     if (!isAllowedManager(e)) return { ok: false, error: 'This email is not on the Glowleaf manager list.' };

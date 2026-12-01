@@ -42,10 +42,10 @@ export class OutreachError extends Error {}
  * Commits a validated upload and queues one initial email per invitation.
  * All-or-nothing: either every invitation is created or none is.
  */
-export async function startOutreach(batchId: string, opts: { confirmedRecipients?: string[] } = {}): Promise<{ invitations: number; mode: Mode }> {
+export async function startOutreach(batchId: string, opts: { confirmedRecipients?: string[]; forceSimulation?: boolean } = {}): Promise<{ invitations: number; mode: Mode }> {
   const d = await db();
   const settings = await getSettings();
-  const mode = await effectiveMode();
+  const mode = opts.forceSimulation ? 'simulation' : await effectiveMode();
   return d.tx(async (t) => {
     const [batch] = await t.query<Batch>(`select * from glowleaf.batches where id = $1 for update`, [batchId]);
     if (!batch) throw new OutreachError('Upload not found.');

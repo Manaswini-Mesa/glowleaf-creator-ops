@@ -40,3 +40,25 @@ export async function supabaseSignUp(email: string, password: string): Promise<{
   if (!r.ok) return { ok: false, error: String(r.j.msg ?? r.j.error_description ?? r.j.message ?? 'Could not create the account.') };
   return { ok: true, session: !!r.j.access_token };
 }
+
+// ---------------------------------------------------------------- Demo account
+// A shared, intentionally public login (shown on the sign-in page) that can browse
+// and run simulations but can never send real email or change live settings.
+export function demoCredentials(): { email: string; password: string } | null {
+  const email = (process.env.DEMO_EMAIL ?? '').trim().toLowerCase();
+  const password = (process.env.DEMO_PASSWORD ?? '').trim();
+  return email && password ? { email, password } : null;
+}
+
+export const DEMO_PREFIX = 'demo:';
+export type Viewer = { email: string; role: 'manager' | 'demo' } | null;
+
+export async function currentViewer(): Promise<Viewer> {
+  const { cookies } = await import('next/headers');
+  const { readSession, SESSION_COOKIE } = await import('./session');
+  const subject = await readSession(env.sessionSecret(), (await cookies()).get(SESSION_COOKIE)?.value);
+  if (!subject) return authMode() === 'open' ? { email: 'local', role: 'manager' } : null;
+  return subject.startsWith(DEMO_PREFIX) ? { email: subject.slice(DEMO_PREFIX.length), role: 'demo' } : { email: subject, role: 'manager' };
+}
+
+export const isDemoViewer = async () => (await currentViewer())?.role === 'demo';
