@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Theme tokens. Dark is the default (charcoal + lime), light is warm off-white. */
+:root {
+  --bg: #f3f2ec;
+  --panel: #fbfaf6;
+  --card: #ffffff;
+  --card-2: #f1f0ea;
+  --border: #e4e2d9;
+  --text: #1d1d1b;
+  --muted: #6d6b63;
+  --faint: #9a978d;
+  --accent: #d6ec5e;
+  --accent-strong: #5f7a12;
+  --accent-ink: #1d1d1b;
+  --pill: #1d1d1b;
+  --pill-ink: #fbfaf6;
+  --ok: #4d7c0f; --ok-bg: #eef6d5;
+  --bad: #b4453a; --bad-bg: #fbe9e6;
+  --warn: #9a6a00; --warn-bg: #fbf0d4;
+  --info: #2f6b9a; --info-bg: #e3eef8;
+  --idle: #6d6b63; --idle-bg: #ecebe4;
+}
+.dark {
+  --bg: #121212;
+  --panel: #1c1c1c;
+  --card: #252525;
+  --card-2: #2c2c2c;
+  --border: #323232;
+  --text: #f3f3f0;
+  --muted: #a3a39d;
+  --faint: #76756f;
+  --accent: #dcf26b;
+  --accent-strong: #dcf26b;
+  --accent-ink: #151515;
+  --pill: #f3f3f0;
+  --pill-ink: #151515;
+  --ok: #dcf26b; --ok-bg: #2f3517;
+  --bad: #f0a59b; --bad-bg: #3a2522;
+  --warn: #f3c96b; --warn-bg: #3a3020;
+  --info: #9cc8f2; --info-bg: #1f2d3a;
+  --idle: #b4b3ad; --idle-bg: #303030;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-card: var(--card);
+  --color-card-2: var(--card-2);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-pill: var(--pill);
+  --color-pill-ink: var(--pill-ink);
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+
+.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.875rem; }
+.tbl th { text-align: left; font-weight: 500; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.02em; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.tbl td { padding: 0.8rem 0.9rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.tbl tbody tr:last-child td { border-bottom: 0; }
+.tbl tbody tr { transition: background 0.12s; }
+.tbl tbody tr:hover { background: var(--card-2); }
+.num { font-variant-numeric: tabular-nums; }
+
+.field { width: 100%; background: var(--card-2); border: 1px solid var(--border); border-radius: 0.8rem; padding: 0.6rem 0.85rem; font-size: 0.875rem; color: var(--text); outline: none; transition: border-color .15s, box-shadow .15s; }
+.field:focus { border-color: var(--accent-strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.35rem; }
+pre.mail { white-space: pre-wrap; font-family: var(--font-sans); font-size: 0.85rem; line-height: 1.55; }
