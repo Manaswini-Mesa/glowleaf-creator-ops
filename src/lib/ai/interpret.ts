@@ -106,28 +106,39 @@ export class GeminiError extends Error {
   }
 }
 
-export async function geminiGenerate(prompt: string, schema: object, timeoutMs = 25_000): Promise<string> {
+/** Models tried in order: GEMINI_MODEL, then GEMINI_FALLBACK_MODELS (each has its own quota). */
+export const geminiModels = () => [...new Set([env.geminiModel(), ...env.geminiFallbackModels()])];
+
+/**
+ * Calls Gemini, moving to the next model when one is out of quota, overloaded or missing.
+ * Returns which model answered. Throws the last error if every model fails.
+ */
+export async function geminiGenerate(prompt: string, schema: object, timeoutMs = 25_000): Promise<{ text: string; model: string }> {
   let lastErr: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      return await geminiOnce(prompt, schema, timeoutMs);
-    } catch (e) {
-      lastErr = e;
-      const retryable = e instanceof GeminiError && (e.kind === 'timeout' || (e.kind === 'unavailable' && /HTTP 5\d\d/.test(e.message)));
-      if (!retryable) throw e;
-      await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
+  for (const model of geminiModels()) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return { text: await geminiOnce(model, prompt, schema, timeoutMs), model };
+      } catch (e) {
+        lastErr = e;
+        if (!(e instanceof GeminiError)) throw e;
+        if (e.kind === 'config' || e.kind === 'invalid') throw e;
+        // quota / 404 → next model straight away; 5xx / timeout → one quick retry, then next model
+        if (e.kind === 'quota' || /404/.test(e.message) || attempt === 1) break;
+        await new Promise((r) => setTimeout(r, 1200));
+      }
     }
   }
   throw lastErr;
 }
 
-async function geminiOnce(prompt: string, schema: object, timeoutMs: number): Promise<string> {
+async function geminiOnce(model: string, prompt: string, schema: object, timeoutMs: number): Promise<string> {
   const key = env.geminiKey();
   if (!key) throw new GeminiError('config', 'GEMINI_API_KEY not set');
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiModel())}:generateContent`, {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
@@ -136,16 +147,16 @@ async function geminiOnce(prompt: string, schema: object, timeoutMs: number): Pr
         generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema },
       }),
     });
-    if (res.status === 429) throw new GeminiError('quota', 'Gemini quota / rate limit reached (429)');
+    if (res.status === 429) throw new GeminiError('quota', `Gemini quota / rate limit reached on ${model} (429)`);
     if (res.status === 401 || res.status === 403) throw new GeminiError('config', `Gemini rejected the API key (HTTP ${res.status})`);
-    if (res.status === 404) throw new GeminiError('unavailable', `Gemini model ${env.geminiModel()} not available (404)`);
-    if (!res.ok) throw new GeminiError('unavailable', `Gemini HTTP ${res.status}`);
+    if (res.status === 404) throw new GeminiError('unavailable', `Gemini model ${model} not available (404)`);
+    if (!res.ok) throw new GeminiError('unavailable', `Gemini HTTP ${res.status} on ${model}`);
     const j = await res.json();
     const text = (j.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
     if (!text) throw new GeminiError('invalid', 'Gemini returned no text');
     return text;
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new GeminiError('timeout', 'Gemini request timed out');
+    if ((e as Error).name === 'AbortError') throw new GeminiError('timeout', `Gemini request timed out on ${model}`);
     throw e;
   } finally {
     clearTimeout(t);
@@ -169,10 +180,13 @@ export function parseModelJson(raw: string, source: 'gemini' | 'mock'): Interpre
 
 async function geminiInterpret(message: string, ctx: InterpretContext): Promise<InterpretResult> {
   try {
-    const raw = await geminiGenerate(buildPrompt(message, ctx), GEMINI_RESPONSE_SCHEMA);
-    return parseModelJson(raw, 'gemini');
+    const { text, model } = await geminiGenerate(buildPrompt(message, ctx), GEMINI_RESPONSE_SCHEMA);
+    const r = parseModelJson(text, 'gemini');
+    return r.ok ? { ...r, model } : { ...r, model };
   } catch (e) {
-    return { ok: false, source: 'gemini', error: (e as Error).message };
+    // Quota, overload and timeouts are temporary: the reply is retried later, not escalated.
+    const transient = e instanceof GeminiError && (e.kind === 'quota' || e.kind === 'unavailable' || e.kind === 'timeout');
+    return { ok: false, source: 'gemini', error: (e as Error).message, transient };
   }
 }
 

@@ -64,5 +64,5 @@ export interface InterpretContext {
 }
 
 export type InterpretResult =
-  | { ok: true; source: 'gemini' | 'heuristic' | 'mock'; result: Interpretation; warnings: string[]; raw?: string }
-  | { ok: false; source: 'gemini' | 'heuristic' | 'mock'; error: string; raw?: string };
+  | { ok: true; source: 'gemini' | 'heuristic' | 'mock'; result: Interpretation; warnings: string[]; raw?: string; model?: string }
+  | { ok: false; source: 'gemini' | 'heuristic' | 'mock'; error: string; raw?: string; model?: string; transient?: boolean };

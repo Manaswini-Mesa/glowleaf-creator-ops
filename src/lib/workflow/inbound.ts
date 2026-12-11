@@ -16,7 +16,11 @@ import { checkBatchCompletion, loadInvite, templateOf, type LoadedInvite } from 
 export type IngestOutcome =
   | { status: 'duplicate' | 'ignored' }
   | { status: 'unmatched' | 'late' | 'held'; messageId: string; invitationId?: string; reason: string }
-  | { status: 'processed'; messageId: string; invitationId: string; decision: Decision['kind'] };
+  | { status: 'processed'; messageId: string; invitationId: string; decision: Decision['kind'] }
+  | { status: 'deferred'; messageId: string; invitationId: string; reason: string };
+
+/** Temporary AI failures are retried this many times (once per scheduler minute, backing off) before escalating. */
+export const MAX_AI_ATTEMPTS = 6;
 
 /**
  * Entry point for every incoming creator email, real (Gmail poll) or simulated.
@@ -95,6 +99,16 @@ async function processReply(messageId: string, invitationId: string, body: strin
     lastBrandMessage: lastOut?.body ?? null, approvedConditions: r.approved_conditions,
   }, { allowHeuristic: r.b_mode === 'simulation' });
 
+  if (!interp.ok && interp.transient) {
+    const [m] = await d.query<{ ai_attempts: number }>(
+      `update glowleaf.messages set ai_attempts = ai_attempts + 1, ai_error = $2, processing_status = 'NEW' where id = $1 returning ai_attempts`,
+      [messageId, interp.error]);
+    if (m.ai_attempts < MAX_AI_ATTEMPTS) {
+      await logEvent(d, { invitationId, batchId: r.batch_id, type: 'REPLY_AI_DEFERRED', details: { messageId, attempt: m.ai_attempts, error: interp.error }, simulated });
+      return { status: 'deferred', messageId, invitationId, reason: `AI temporarily unavailable (${interp.error}); will retry` };
+    }
+  }
+
   return d.tx(async (t) => {
     const inv = (await lockInvitation(t, invitationId))!;
     if (inv.final_status || inv.current_status === 'MANAGER_REVIEW') {
@@ -109,7 +123,7 @@ async function processReply(messageId: string, invitationId: string, body: strin
 
     await t.query(
       `update glowleaf.messages set processing_status = 'PROCESSED', ai_source = $2, ai_result = $3::text::jsonb, ai_error = $4, decision = $5 where id = $1`,
-      [messageId, interp.source, interp.ok ? JSON.stringify({ ...interp.result, warnings: interp.warnings }) : null, interp.ok ? null : interp.error,
+      [messageId, interp.model ? `${interp.source}:${interp.model}` : interp.source, interp.ok ? JSON.stringify({ ...interp.result, warnings: interp.warnings }) : null, interp.ok ? null : interp.error,
         `${decision.kind} (rule ${decision.rule}): ${decision.explanation}`],
     );
     await logEvent(t, { invitationId, batchId: inv.batch_id, type: 'REPLY_INTERPRETED', details: {
@@ -222,4 +236,25 @@ export async function applyOptOut(t: Db, inv: Invitation, email: string, creator
     batches.add(o.batch_id);
   }
   for (const b of batches) if (b !== inv.batch_id) await checkBatchCompletion(t, b);
+}
+
+/**
+ * Re-reads creator replies whose AI interpretation failed temporarily (quota/overload).
+ * Backs off: attempt n waits about 2^n minutes. Runs on every scheduler pass.
+ */
+export async function retryDeferredReplies(limit = 5) {
+  const d = await db();
+  const rows = await d.query<{ id: string; invitation_id: string; body: string; simulated: boolean }>(
+    `select m.id, m.invitation_id, m.body, m.simulated from glowleaf.messages m
+     join glowleaf.invitations i on i.id = m.invitation_id
+     where m.direction = 'INBOUND' and m.processing_status = 'NEW' and m.ai_attempts > 0
+       and i.final_status is null and i.current_status <> 'MANAGER_REVIEW'
+       and m.created_at < $1::timestamptz - make_interval(mins => least(30, power(2, m.ai_attempts)::int))
+     order by m.created_at limit $2`, [now(), limit]);
+  let done = 0;
+  for (const m of rows) {
+    const out = await processReply(m.id, m.invitation_id, m.body, m.simulated);
+    if (out.status !== 'deferred') done++;
+  }
+  return { retried: rows.length, resolved: done };
 }

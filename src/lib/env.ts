@@ -10,6 +10,9 @@ export const env = {
   databaseUrl: () => get('DATABASE_URL') || get('POSTGRES_URL'),
   geminiKey: () => get('GEMINI_API_KEY'),
   geminiModel: () => get('GEMINI_MODEL') || 'gemini-3.6-flash',
+  geminiFallbackModels: () =>
+    (get('GEMINI_FALLBACK_MODELS') || 'gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.7-flash,gemini-3.8-flash,gemini-flash-latest')
+      .split(',').map((m) => m.trim()).filter(Boolean),
   supabaseUrl: () => get('NEXT_PUBLIC_SUPABASE_URL'),
   supabaseAnonKey: () => get('NEXT_PUBLIC_SUPABASE_ANON_KEY') || get('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'),
   supabaseServiceKey: () => get('SUPABASE_SERVICE_ROLE_KEY') || get('SUPABASE_SECRET_KEY'),
@@ -46,7 +49,7 @@ export function integrationReport(): IntegrationStatus[] {
       note: db.length ? 'Using a local embedded Postgres (PGlite) in .data/. Data will not persist on Vercel.' : 'Connected through DATABASE_URL (server-side only).' },
     { key: 'supabase', label: 'Supabase project', ok: sb.length === 0, missing: sb, note: 'Project URL and public key (not used for data access; the app queries Postgres server-side).' },
     { key: 'gemini', label: 'Google Gemini', ok: gem.length === 0, missing: gem,
-      note: gem.length ? 'Replies are read by a simple keyword interpreter in simulation. Live mode needs Gemini.' : `Model: ${env.geminiModel()}` },
+      note: gem.length ? 'Replies are read by a simple keyword interpreter in simulation. Live mode needs Gemini.' : `Model: ${env.geminiModel()}, falling back to ${env.geminiFallbackModels().join(', ')}` },
     { key: 'gmail', label: 'Gmail OAuth client', ok: g.length === 0, missing: g, note: 'OAuth client for sending and reading the outreach mailbox.' },
     { key: 'auth', label: 'Manager sign-in', ok: auth.length === 0, missing: auth,
       note: auth.length ? 'No MANAGER_EMAILS or MANAGER_PASSWORD set: the app is open to anyone who can reach it.'

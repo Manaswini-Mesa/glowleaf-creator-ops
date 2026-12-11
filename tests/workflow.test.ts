@@ -6,7 +6,7 @@ import { GmailError } from '../src/lib/email/gmail';
 import { setInterpreterForTests, parseModelJson } from '../src/lib/ai/interpret';
 import { recordUpload, startOutreach } from '../src/lib/workflow/outreach';
 import { recoverStaleJobs, runDueJobs, sendSummary } from '../src/lib/workflow/jobs';
-import { ingestIncoming } from '../src/lib/workflow/inbound';
+import { ingestIncoming, retryDeferredReplies } from '../src/lib/workflow/inbound';
 import { simulateReply, runScenario, simulateUnmatched } from '../src/lib/workflow/simulation';
 import { resolveEscalation } from '../src/lib/workflow/escalations';
 import type { Invitation } from '../src/lib/types';
@@ -262,6 +262,22 @@ describe('Safety', () => {
     expect(await inv('INV-001')).toMatchObject({ final_status: null, agreed_fee: null, current_status: 'MANAGER_REVIEW' });
     // hallucinated fee not in the text is discarded
     setInterpreterForTests(async () => parseModelJson(JSON.stringify({ intent: 'ACCEPTANCE', proposed_fee: null, accepted_fee: 50000, explicit_acceptance: true, exclusivity_requested: false, ad_usage_requested: false, opt_out: false, other_conditions: [], clarification_required: false, confidence: 0.99, explanation: 'x' }), 'mock'));
+  });
+
+  it('temporary AI outage (quota) defers the reply and retries later instead of escalating', async () => {
+    await launch(1);
+    let down = true;
+    setInterpreterForTests(async (msg, ctx) => down
+      ? { ok: false, source: 'mock', error: 'Gemini quota / rate limit reached (429)', transient: true }
+      : parseModelJson(JSON.stringify({ intent: 'ACCEPTANCE', proposed_fee: null, accepted_fee: null, explicit_acceptance: true, exclusivity_requested: false, ad_usage_requested: false, opt_out: false, other_conditions: [], clarification_required: false, confidence: 0.9, explanation: 'yes' }), 'mock'));
+    const out = await reply('INV-001', 'Happy to proceed at ₹10,000!');
+    expect(out.status).toBe('deferred');
+    expect(await inv('INV-001')).toMatchObject({ current_status: 'AWAITING_REPLY', final_status: null });
+    expect(await count(d, `select id from glowleaf.escalations`)).toBe(0);
+    down = false;
+    advanceClockForTests(3);
+    expect(await retryDeferredReplies()).toMatchObject({ retried: 1, resolved: 1 });
+    expect(await inv('INV-001')).toMatchObject({ final_status: 'CONFIRMED', agreed_fee: 10000 });
   });
 
   it('prompt injection cannot raise the fee above max', async () => {

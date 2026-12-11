@@ -1,7 +1,7 @@
 import { db } from '../db';
 import { gmailConnection, gmailGet, gmailListRecent } from '../email/gmail';
 import { logEvent } from './core';
-import { ingestIncoming } from './inbound';
+import { ingestIncoming, retryDeferredReplies } from './inbound';
 import { recoverStaleJobs, runDueJobs } from './jobs';
 
 /** Polls the connected mailbox for new creator replies (only while a live batch is running). */
@@ -38,6 +38,7 @@ export async function pollGmail() {
 export async function tick() {
   const recovered = await recoverStaleJobs();
   const gmail = await pollGmail();
+  const ai = await retryDeferredReplies();
   const jobs = await runDueJobs({ limit: 60 });
-  return { recovered, gmail, jobs, at: new Date().toISOString() };
+  return { recovered, gmail, ai, jobs, at: new Date().toISOString() };
 }
