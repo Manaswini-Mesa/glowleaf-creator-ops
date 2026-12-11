@@ -49,6 +49,8 @@ async function postgresDb(url: string): Promise<Db> {
   const sql = postgres(url, {
     prepare: false, // Supabase transaction pooler
     ssl: url.includes('localhost') ? false : 'require',
+    // Use the Supabase *transaction* pooler (port 6543): paused serverless instances can't
+    // exhaust it the way they exhaust the session pooler's 15 slots.
     max: 3,
     idle_timeout: 10,
     max_lifetime: 60 * 5,
@@ -60,22 +62,32 @@ async function postgresDb(url: string): Promise<Db> {
     },
   });
   type Runner = { unsafe: (t: string, p?: unknown[]) => Promise<unknown> };
-  const wrap = (runner: Runner, inTx: boolean): Db => ({
+  // The transaction pooler stalls when several statements are pipelined on one
+  // connection, so each runner (the pool, or one transaction) sends one at a time.
+  const serial = () => {
+    let chain: Promise<unknown> = Promise.resolve();
+    return <T>(fn: () => Promise<T>): Promise<T> => {
+      const run = chain.then(fn, fn);
+      chain = run.catch(() => undefined);
+      return run;
+    };
+  };
+  const wrap = (runner: Runner, inTx: boolean, queue = serial()): Db => ({
     driver: 'postgres',
     async query<T>(text: string, params: unknown[] = []) {
       // Outside a transaction, a dropped pooler connection is retried on a fresh one.
       for (let attempt = 0; ; attempt++) {
         try {
-          return (await runner.unsafe(text, params as never[])) as unknown as T[];
+          return (await queue(() => runner.unsafe(text, params as never[]))) as unknown as T[];
         } catch (e) {
           const code = (e as { code?: string }).code ?? '';
-          if (inTx || attempt >= 2 || !/CONNECTION_CLOSED|CONNECTION_ENDED|ECONNRESET|CONNECT_TIMEOUT|ETIMEDOUT/.test(code + String(e))) throw e;
-          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+          if (inTx || attempt >= 3 || !/CONNECTION_CLOSED|CONNECTION_ENDED|ECONNRESET|CONNECT_TIMEOUT|ETIMEDOUT|EMAXCONN|max clients/.test(code + String(e))) throw e;
+          await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
         }
       }
     },
     async tx<T>(fn: (d: Db) => Promise<T>) {
-      if (inTx) return fn(wrap(runner, true));
+      if (inTx) return fn(wrap(runner, true, queue));
       return (await sql.begin((t) => fn(wrap(t as unknown as Runner, true)))) as T;
     },
   });
