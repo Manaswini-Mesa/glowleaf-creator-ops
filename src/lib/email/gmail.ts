@@ -176,10 +176,11 @@ const htmlToText = (h: string) =>
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
 
 /** Lists recent inbox messages not sent by us. Polling (no Pub/Sub needed). */
-export async function gmailListRecent(maxResults = 25): Promise<string[]> {
-  const q = encodeURIComponent('in:inbox -from:me newer_than:3d');
+/** Lists recent inbox messages (id + thread) not sent by us, optionally narrowed by a Gmail search. */
+export async function gmailListRecent(maxResults = 50, extraQuery = ''): Promise<{ id: string; threadId: string }[]> {
+  const q = encodeURIComponent(`in:inbox -from:me newer_than:3d ${extraQuery}`.trim());
   const j = await gmailFetch(`/messages?q=${q}&maxResults=${maxResults}`);
-  return (j.messages ?? []).map((m: { id: string }) => m.id);
+  return (j.messages ?? []) as { id: string; threadId: string }[];
 }
 
 export async function gmailGet(id: string): Promise<IncomingEmail> {

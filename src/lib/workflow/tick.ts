@@ -13,7 +13,14 @@ export async function pollGmail() {
   if (!conn.connected) return { polled: false, ingested: 0, error: 'Gmail not connected' };
   let ingested = 0;
   try {
-    const ids = await gmailListRecent(25);
+    // Privacy: only ever read mail that belongs to Glowleaf outreach — replies in a thread we
+    // started, or messages whose subject carries our outreach subject. Nothing else in the
+    // mailbox is fetched or stored.
+    const threads = new Set((await d.query<{ t: string }>(
+      `select gmail_thread_id t from glowleaf.invitations i join glowleaf.batches b on b.id = i.batch_id
+       where b.mode = 'live' and i.gmail_thread_id is not null`)).map((r) => r.t));
+    const [inbox, bySubject] = [await gmailListRecent(100), await gmailListRecent(25, 'subject:("Glowleaf Creator Collaboration")')];
+    const ids = [...new Set([...inbox.filter((m) => threads.has(m.threadId)), ...bySubject].map((m) => m.id))];
     if (!ids.length) return { polled: true, ingested: 0 };
     const known = new Set((await d.query<{ g: string }>(`select gmail_message_id g from glowleaf.messages where gmail_message_id = any($1::text[])`, [ids])).map((r) => r.g));
     for (const id of ids.filter((x) => !known.has(x))) {
